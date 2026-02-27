@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Ultimate SoloCraft</title>
+<style>
+body{margin:0;overflow:hidden;background:black}
+#ui{
+position:fixed;top:10px;left:10px;
+color:white;font-family:monospace
+}
+#bars{
+position:fixed;top:40px;left:10px
+}
+.bar{
+width:200px;height:15px;margin:3px 0;
+background:#400
+}
+.fill{
+height:100%;background:lime;width:100%
+}
+#hungerFill{background:orange}
+#hotbar{
+position:fixed;bottom:20px;left:50%;
+transform:translateX(-50%);
+display:flex;gap:5px
+}
+.slot{
+width:40px;height:40px;
+border:2px solid white;background:#222
+}
+.selected{border-color:yellow}
+</style>
+</head>
+<body>
+
+<div id="ui">Ultimate SoloCraft</div>
+
+<div id="bars">
+HP<div class="bar"><div id="hpFill" class="fill"></div></div>
+HUNGER<div class="bar"><div id="hungerFill" class="fill"></div></div>
+</div>
+
+<div id="hotbar"></div>
+
+<script type="module">
+import * as THREE from "https://unpkg.com/three@0.158.0/build/three.module.js";
+import { PointerLockControls } from "https://unpkg.com/three@0.158.0/examples/jsm/controls/PointerLockControls.js";
+
+/* ========= 基本 ========= */
+
+const scene=new THREE.Scene();
+scene.fog=new THREE.Fog(0x87ceeb,50,400);
+
+const camera=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,0.1,2000);
+camera.position.y=30;
+
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth,innerHeight);
+document.body.appendChild(renderer.domElement);
+
+const sun=new THREE.DirectionalLight(0xffffff,1);
+scene.add(sun);
+scene.add(new THREE.AmbientLight(0xffffff,0.4));
+
+const controls=new PointerLockControls(camera,document.body);
+document.body.addEventListener("click",()=>controls.lock());
+scene.add(controls.getObject());
+
+/* ========= プレイヤー ========= */
+
+let hp=100;
+let hunger=100;
+let velocityY=0;
+let canJump=false;
+let sprint=false;
+
+function updateBars(){
+document.getElementById("hpFill").style.width=hp+"%";
+document.getElementById("hungerFill").style.width=hunger+"%";
+}
+
+/* ========= インベントリ ========= */
+
+const hotbar=document.getElementById("hotbar");
+let selected=0;
+for(let i=0;i<9;i++){
+const slot=document.createElement("div");
+slot.className="slot";
+if(i===0) slot.classList.add("selected");
+hotbar.appendChild(slot);
+}
+
+document.addEventListener("keydown",e=>{
+if(e.code.startsWith("Digit")){
+let n=parseInt(e.code.replace("Digit",""))-1;
+if(n>=0 && n<9){
+hotbar.children[selected].classList.remove("selected");
+selected=n;
+hotbar.children[selected].classList.add("selected");
+}
+}
+});
+
+/* ========= ワールド簡易無限 ========= */
+
+const CHUNK=16;
+const chunks=new Map();
+
+function height(x,z){
+return Math.floor(Math.sin(x*0.05)*Math.cos(z*0.05)*8+10);
+}
+
+function generateChunk(cx,cz){
+const group=new THREE.Group();
+for(let x=0;x<CHUNK;x++){
+for(let z=0;z<CHUNK;z++){
+const wx=cx*CHUNK+x;
+const wz=cz*CHUNK+z;
+const h=height(wx,wz);
+
+for(let y=0;y<=h;y++){
+const mat=new THREE.MeshLambertMaterial({
+color:y===h?0x55aa55:0x8B4513
+});
+const cube=new THREE.Mesh(
+new THREE.BoxGeometry(1,1,1),
+mat
+);
+cube.position.set(wx,y,wz);
+group.add(cube);
+}
+}
+}
+scene.add(group);
+chunks.set(`${cx},${cz}`,group);
+}
+
+function updateChunks(){
+const cx=Math.floor(camera.position.x/CHUNK);
+const cz=Math.floor(camera.position.z/CHUNK);
+for(let x=-2;x<=2;x++){
+for(let z=-2;z<=2;z++){
+const key=`${cx+x},${cz+z}`;
+if(!chunks.has(key)) generateChunk(cx+x,cz+z);
+}
+}
+}
+
+/* ========= モブ ========= */
+
+const mobs=[];
+
+function spawnMob(){
+const type=Math.random()<0.7?"zombie":"cow";
+const color=type==="zombie"?0x00aa00:0xffffff;
+
+const m=new THREE.Mesh(
+new THREE.BoxGeometry(1,2,1),
+new THREE.MeshLambertMaterial({color})
+);
+m.type=type;
+m.hp=30;
+m.position.set(
+camera.position.x+Math.random()*40-20,
+20,
+camera.position.z+Math.random()*40-20
+);
+scene.add(m);
+mobs.push(m);
+}
+setInterval(spawnMob,4000);
+
+function updateMobs(delta){
+mobs.forEach((m,i)=>{
+if(m.type==="zombie"){
+const dir=new THREE.Vector3()
+.subVectors(camera.position,m.position)
+.normalize();
+m.position.add(dir.multiplyScalar(4*delta));
+
+if(m.position.distanceTo(camera.position)<2){
+hp-=20*delta;
+}
+}
+});
+}
+
+/* ========= 移動 ========= */
+
+let keys={};
+
+document.addEventListener("keydown",e=>{
+keys[e.code]=true;
+if(e.code==="ShiftLeft") sprint=true;
+});
+
+document.addEventListener("keyup",e=>{
+keys[e.code]=false;
+if(e.code==="ShiftLeft") sprint=false;
+});
+
+function updatePlayer(delta){
+velocityY-=30*delta;
+
+let speed=sprint?25:15;
+
+if(keys["KeyW"]) controls.moveForward(speed*delta);
+if(keys["KeyS"]) controls.moveForward(-speed*delta);
+if(keys["KeyA"]) controls.moveRight(-speed*delta);
+if(keys["KeyD"]) controls.moveRight(speed*delta);
+
+camera.position.y+=velocityY*delta;
+
+if(camera.position.y<20){
+if(velocityY<-20) hp-=10;
+velocityY=0;
+camera.position.y=20;
+canJump=true;
+}
+
+if(keys["Space"]&&canJump){
+velocityY=15;
+canJump=false;
+}
+}
+
+/* ========= 昼夜 ========= */
+
+let time=0;
+
+function updateDayNight(delta){
+time+=delta;
+const t=(Math.sin(time*0.05)+1)/2;
+sun.intensity=t*1.2;
+scene.background=new THREE.Color().setHSL(0.6,0.6,t);
+}
+
+/* ========= ループ ========= */
+
+const clock=new THREE.Clock();
+
+function animate(){
+requestAnimationFrame(animate);
+const delta=clock.getDelta();
+updateChunks();
+updatePlayer(delta);
+updateMobs(delta);
+updateDayNight(delta);
+hunger-=1*delta;
+if(hunger<0){ hp-=5*delta; hunger=0 }
+updateBars();
+renderer.render(scene,camera);
+}
+animate();
+
+</script>
+</body>
+</html>
